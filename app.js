@@ -1,0 +1,119 @@
+//acessing env variables by using dotenv package
+if(process.env.NODE_ENV !== "production"){
+    require("dotenv").config({ override: true });
+}
+
+
+const express = require("express");
+const app = express();
+const mongoose = require("mongoose");
+const path = require("path");
+const ejsMate = require("ejs-mate");
+const passport = require("passport");
+const ExpressError = require("./utils/ExpressError.js");
+
+const session = require('express-session');
+const MongoStore = require('connect-mongo').default;;
+
+const flash = require("connect-flash");
+const methodOverride = require("method-override");
+const LocalStrategy = require("passport-local");
+const User = require("./models/user.js");
+
+
+
+const dburl = process.env.ATLASDB_URL;
+
+const listingRouter = require("./routes/listing.js");
+const reviewRouter = require("./routes/review.js");
+const UserRouter = require("./routes/user.js");
+
+
+const store =  MongoStore.create({
+    mongoUrl:  dburl,
+    crypteo :{
+        secret:process.env.SECRET,
+    },
+    touchAfter :24 * 3600,
+});
+store.on("error",()=>
+{
+
+});
+
+// Session options
+const sessionOptions = {
+    store,
+    secret: "secret-key",
+    resave: false,
+    saveUninitialized: true,
+    cookie: {
+        expires: Date.now() + 1000 * 60 * 60 * 24 * 7,
+        maxAge: 1000 * 60 * 60 * 24 * 7,
+        httpOnly: true,
+    },
+};
+
+
+
+// Database connection
+main()
+.then(() => {
+    console.log("connected to DB");
+})
+.catch((err) => {
+    console.log(err);
+});
+
+async function main() {
+    await mongoose.connect(dburl);
+}
+
+// EJS setup
+app.set("view engine", "ejs");
+app.set("views", path.join(__dirname, "views"));
+app.engine("ejs", ejsMate);
+
+// MIDDLEWARES (IMPORTANT: BEFORE ROUTES)
+app.use(express.urlencoded({ extended: true }));
+app.use(methodOverride("_method"));
+app.use(express.static(path.join(__dirname, "/public")));
+
+app.use(session(sessionOptions));
+app.use(flash());
+
+app.use(passport.initialize());
+app.use(passport.session());
+
+passport.use(new LocalStrategy(User.authenticate()));
+
+passport.serializeUser(User.serializeUser());//for storing user in session
+passport.deserializeUser(User.deserializeUser());//for remove info  user from session
+
+app.use((req, res, next) => {
+    res.locals.success = req.flash("success");
+    res.locals.error = req.flash("error");
+    res.locals.currentUser = req.user;
+    next();
+});
+
+
+
+app.use("/listings", listingRouter);
+app.use("/listings/:id/reviews", reviewRouter);
+app.use("/", UserRouter);
+
+// Page not found
+app.use((req, res, next) => {
+    next(new ExpressError(404, "Page not Found!"));
+});
+
+// Error handling middleware
+app.use((err, req, res, next) => {
+    let { statusCode = 500, message = "Something went wrong!" } = err;
+    res.status(statusCode).render("error.ejs", { err });
+});
+
+app.listen(8080, () => {
+    console.log("Server is listening to port 8080");
+});
